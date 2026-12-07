@@ -28,6 +28,13 @@ export class ServiceError extends Error {
   }
 }
 
+/**
+ * How long a meeting may sit in `processing`, with every chunk transcribed,
+ * before it is treated as abandoned. Comfortably longer than the worst-case
+ * summary request: REQUEST_TIMEOUT_MS per attempt across all backoff retries.
+ */
+export const STALE_PROCESSING_MS = 15 * 60_000;
+
 function describeBlockingChunks(count: number) {
   return `${count} audio section${count === 1 ? "" : "s"} could not be transcribed.`;
 }
@@ -58,6 +65,18 @@ export async function getMeetingDetail(meetingId: number) {
     await db.failMeetingProcessing({
       meetingId,
       failureReason: describeBlockingChunks(blocking.length),
+    });
+  } else if (
+    current.status === "processing" &&
+    Date.now() - current.updatedAtMs > STALE_PROCESSING_MS
+  ) {
+    // Every chunk transcribed, but summarization never finished — the app was
+    // killed or suspended mid-request, and nothing in-memory survives to
+    // resume it. The transcript is still intact (it is only purged after a
+    // durable summary), so failing here surfaces the Retry button.
+    await db.failMeetingProcessing({
+      meetingId,
+      failureReason: "Summarizing was interrupted before it finished. Retry to resume from the saved transcript.",
     });
   }
 

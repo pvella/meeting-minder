@@ -48,6 +48,26 @@ const computeBackoffDelay = (attempt: number, retryAfterMs?: number): number => 
   return Math.min(Math.max(jittered, retryAfterMs ?? 0), RETRY_MAX_DELAY_MS);
 };
 
+// A request on a dropped mobile connection can hang without ever settling,
+// which would leave a meeting in `processing` indefinitely. Bound each attempt
+// so it fails into the retry loop instead.
+const REQUEST_TIMEOUT_MS = 120_000;
+
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error(`Request timed out after ${REQUEST_TIMEOUT_MS / 1000}s`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Retries 5xx and 429 with backoff. 4xx other than 429 are returned as-is: a
  * bad key or a malformed schema will fail identically on every attempt, and
@@ -61,7 +81,7 @@ export async function fetchWithBackoff(
 
   for (let attempt = 0; attempt <= RETRY_MAX_RETRIES; attempt++) {
     try {
-      const response = await fetch(url, init);
+      const response = await fetchWithTimeout(url, init);
       const isRetryable = response.status === 429 || response.status >= 500;
       if (response.ok || !isRetryable || attempt === RETRY_MAX_RETRIES) {
         return response;

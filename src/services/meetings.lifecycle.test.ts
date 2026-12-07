@@ -53,6 +53,7 @@ const {
   deleteMeeting,
   updateMeetingSummary,
   setActionItemCompletion,
+  STALE_PROCESSING_MS,
 } = await import("./meetings");
 
 function processingMeeting(overrides: Record<string, unknown> = {}) {
@@ -110,6 +111,41 @@ describe("meeting processing recovery", () => {
       }),
     );
     expect(result.status).toBe("failed");
+  });
+
+  it("fails a stale processing meeting whose summarization was interrupted, so it can be retried", async () => {
+    listAudioChunkStatesForMeeting.mockResolvedValue([
+      { id: 31, sequence: 0, transcriptionStatus: "completed", errorMessage: null },
+    ]);
+    getMeeting.mockResolvedValue(
+      processingMeeting({ updatedAtMs: Date.now() - STALE_PROCESSING_MS - 1 }),
+    );
+    getMeetingDetail.mockResolvedValue({
+      ...processingMeeting({ status: "failed" }),
+      segments: [{ id: 1, text: "hello" }],
+    });
+
+    const result = await loadDetail(8);
+
+    expect(failMeetingProcessing).toHaveBeenCalledWith(
+      expect.objectContaining({
+        meetingId: 8,
+        failureReason: expect.stringContaining("interrupted"),
+      }),
+    );
+    expect(result.retrySummaryAvailable).toBe(true);
+  });
+
+  it("leaves a recently started summarization alone", async () => {
+    listAudioChunkStatesForMeeting.mockResolvedValue([
+      { id: 31, sequence: 0, transcriptionStatus: "completed", errorMessage: null },
+    ]);
+    getMeeting.mockResolvedValue(processingMeeting({ updatedAtMs: Date.now() - 30_000 }));
+    getMeetingDetail.mockResolvedValue({ ...processingMeeting(), segments: [] });
+
+    await loadDetail(8);
+
+    expect(failMeetingProcessing).not.toHaveBeenCalled();
   });
 
   it("refuses to generate a partial summary when any chunk is incomplete", async () => {

@@ -14,7 +14,14 @@ const SUMMARY_MODEL = "summary-model";
 const BASE_URL = "api-base-url";
 const TRANSCRIPTION_MODEL_KEY = "transcription-model";
 
-export const DEFAULT_SUMMARY_MODEL = "gpt-5-mini";
+export const DEFAULT_SUMMARY_MODEL = "gpt-6.1-terra";
+
+/**
+ * Former defaults that OpenAI has shut down. Setup and Settings used to save the
+ * default by name, so installed copies still hold these and would fail every
+ * summary; on OpenAI they are read as the current default instead.
+ */
+const RETIRED_SUMMARY_MODELS = new Set(["gpt-5-mini", "gpt-5-mini-2025-08-07"]);
 
 /**
  * The default endpoint is OpenAI itself. A custom base URL lets the app talk to
@@ -97,11 +104,23 @@ export async function clearApiKey(): Promise<void> {
 
 export async function getSummaryModel(): Promise<string> {
   const { value } = await Preferences.get({ key: SUMMARY_MODEL });
-  return value?.trim() || DEFAULT_SUMMARY_MODEL;
+  const model = value?.trim();
+  if (!model) return DEFAULT_SUMMARY_MODEL;
+  // A custom gateway may still route an alias with the old name, so leave those.
+  if (RETIRED_SUMMARY_MODELS.has(model) && !(await isCustomEndpoint())) {
+    return DEFAULT_SUMMARY_MODEL;
+  }
+  return model;
 }
 
 export async function setSummaryModel(model: string): Promise<void> {
-  await Preferences.set({ key: SUMMARY_MODEL, value: model.trim() });
+  const trimmed = model.trim();
+  // Never store the default by name, so a later default change reaches everyone.
+  if (!trimmed || trimmed === DEFAULT_SUMMARY_MODEL) {
+    await Preferences.remove({ key: SUMMARY_MODEL });
+    return;
+  }
+  await Preferences.set({ key: SUMMARY_MODEL, value: trimmed });
 }
 
 export async function requireApiKey(): Promise<string> {

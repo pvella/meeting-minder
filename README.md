@@ -167,7 +167,7 @@ Other current limits:
 ## Cost
 
 Roughly **$0.36 per hour** of meeting, essentially all transcription (`whisper-1` at
-$0.006/minute). Summarization is a fraction of a cent per meeting.
+$0.006/minute). Summarization (`gpt-6.1-terra`) is typically a few cents or less per meeting.
 
 The transcription cost is effectively fixed: cheaper models exist but do not return the
 timestamped segments this app depends on.
